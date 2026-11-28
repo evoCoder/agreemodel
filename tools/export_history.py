@@ -72,10 +72,19 @@ def main(argv: list[str] | None = None) -> int:
         if shallow:
             print("Внимание: репозиторий неполный (shallow) — копия репозитория не создана; выполните git fetch --unshallow")
         else:
-            subprocess.check_call(["git", "bundle", "create", str(out / "agreemodel.bundle"), *refs], cwd=ROOT,
-                                  stderr=subprocess.DEVNULL)
-            subprocess.check_call(["git", "bundle", "verify", str(out / "agreemodel.bundle")], cwd=ROOT,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # копия репозитория: ветки сервера — как ветки, HEAD — main; так `git clone` сразу
+            # открывает main, а все ветки видны как origin/*
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                bare = Path(tmp) / "repo.git"
+                run = lambda *a: subprocess.check_call(["git", *a], cwd=bare, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.check_call(["git", "init", "-q", "--bare", str(bare)], stdout=subprocess.DEVNULL)
+                src = "refs/remotes/origin/*" if any(r.startswith("refs/remotes/origin/") for r in refs) else "refs/heads/*"
+                run("fetch", "-q", str(ROOT), f"{src}:refs/heads/*")
+                subprocess.call(["git", "update-ref", "-d", "refs/heads/HEAD"], cwd=bare, stderr=subprocess.DEVNULL)
+                run("symbolic-ref", "HEAD", "refs/heads/main")
+                run("bundle", "create", str(out / "agreemodel.bundle"), "HEAD", "--all")
+                run("bundle", "verify", str(out / "agreemodel.bundle"))
 
     for d in ("journal", "scenarios"):
         if (ROOT / d).is_dir():
@@ -94,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         "",
         "history.csv        — перечень коммитов (открывается в Excel; разделитель «;»)",
         "history.txt        — подробная история с изменёнными файлами",
-        "agreemodel.bundle  — полная копия репозитория: git clone agreemodel.bundle agreemodel",
+        "agreemodel.bundle  — полная копия репозитория: git clone agreemodel.bundle agreemodel (откроется main, все ветки — origin/*)",
         "journal/           — журнал циклов: README.md, по каждому циклу scenario.json, summary.json, series.csv",
         "scenarios/         — исходные данные моделирования (сценарии .toml)",
         "SHA256SUMS         — контрольные суммы файлов",
